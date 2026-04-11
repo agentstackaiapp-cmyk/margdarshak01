@@ -287,7 +287,7 @@ async def ask_question(
             api_key=EMERGENT_LLM_KEY,
             session_id=conversation.conversation_id,
             system_message=system_message
-        ).with_model("openai", "gpt-5.2")
+        ).with_model("openai", "gpt-4o")
         
         llm_user_message = UserMessage(text=data.question)
         ai_response = await chat.send_message(llm_user_message)

@@ -10,8 +10,9 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
+      "bundleIdentifier": "com.margdarshak.app",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Record voice questions",
+        "NSMicrophoneUsageDescription": "Record voice questions for spiritual guidance",
         "NSSpeechRecognitionUsageDescription": "Convert speech to text for questions"
       }
     },
@@ -20,9 +21,11 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#FF9933"
       },
+      "package": "com.margdarshak.app",
       "edgeToEdgeEnabled": true,
       "permissions": [
-        "android.permission.RECORD_AUDIO"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.INTERNET"
       ]
     },
     "web": {
@@ -44,6 +47,11 @@
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "origin": false
+      }
     }
   }
 }

@@ -48,9 +48,10 @@ export default function ConversationScreen() {
 
   const loadConversation = async () => {
     try {
-      const response = await fetch(`${BACKEND_URL}/api/conversations/${conversationId}`, {
-        credentials: 'include',
-      });
+      // Import the authenticated fetch utility
+      const { authenticatedFetch } = await import('../../utils/api');
+      
+      const response = await authenticatedFetch(`/api/conversations/${conversationId}`);
 
       if (response.ok) {
         const data = await response.json();
@@ -93,9 +94,11 @@ export default function ConversationScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              const response = await fetch(`${BACKEND_URL}/api/conversations/${conversationId}`, {
+              // Import the authenticated fetch utility
+              const { authenticatedFetch } = await import('../../utils/api');
+              
+              const response = await authenticatedFetch(`/api/conversations/${conversationId}`, {
                 method: 'DELETE',
-                credentials: 'include',
               });
 
               if (response.ok) {

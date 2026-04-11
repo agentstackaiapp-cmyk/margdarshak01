@@ -42,9 +42,10 @@ export default function HistoryScreen() {
 
   const loadConversations = async () => {
     try {
-      const response = await fetch(`${BACKEND_URL}/api/conversations`, {
-        credentials: 'include',
-      });
+      // Import the authenticated fetch utility
+      const { authenticatedFetch } = await import('../utils/api');
+      
+      const response = await authenticatedFetch('/api/conversations');
 
       if (response.ok) {
         const data = await response.json();

@@ -65,12 +65,11 @@ export default function AskScreen() {
     setLoading(true);
 
     try {
-      const response = await fetch(`${BACKEND_URL}/api/ask`, {
+      // Import the authenticated fetch utility
+      const { authenticatedFetch } = await import('../utils/api');
+      
+      const response = await authenticatedFetch('/api/ask', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
         body: JSON.stringify({
           question: question.trim(),
           category: category,
