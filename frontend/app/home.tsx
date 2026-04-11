@@ -52,6 +52,10 @@ export default function HomeScreen() {
     setRefreshing(false);
   };
 
+  const handleStartChat = () => {
+    router.push('/chat');
+  };
+
   const categories = [
     { id: 'stress', name: 'Stress & Anxiety', icon: 'cloudy-outline', color: '#FF6B35' },
     { id: 'relationships', name: 'Relationships', icon: 'people-outline', color: '#4CAF50' },
@@ -76,6 +80,29 @@ export default function HomeScreen() {
           </View>
           <Ionicons name="flower" size={40} color={colors.saffron} />
         </View>
+
+        {/* Main CTA - Start Conversation */}
+        <TouchableOpacity 
+          style={styles.mainCTA}
+          onPress={handleStartChat}
+          activeOpacity={0.9}
+        >
+          <LinearGradient
+            colors={[colors.saffron, colors.saffronDark]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.ctaGradient}
+          >
+            <View style={styles.ctaIcon}>
+              <Ionicons name="chatbubbles" size={32} color={colors.white} />
+            </View>
+            <View style={styles.ctaContent}>
+              <Text style={styles.ctaTitle}>Start a Conversation</Text>
+              <Text style={styles.ctaSubtitle}>Ask anything about life, dharma, or wisdom</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={24} color={colors.white} />
+          </LinearGradient>
+        </TouchableOpacity>
 
         {/* Daily Tip Card */}
         {dailyTip && (
@@ -164,6 +191,44 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: 'bold',
     color: colors.textPrimary,
+  },
+  mainCTA: {
+    borderRadius: 20,
+    overflow: 'hidden',
+    marginBottom: 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  ctaGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 20,
+  },
+  ctaIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 16,
+  },
+  ctaContent: {
+    flex: 1,
+  },
+  ctaTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: colors.white,
+    marginBottom: 4,
+  },
+  ctaSubtitle: {
+    fontSize: 14,
+    color: colors.white,
+    opacity: 0.9,
   },
   dailyTipCard: {
     borderRadius: 16,
