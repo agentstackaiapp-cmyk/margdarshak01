@@ -184,10 +184,14 @@ async def create_session(request: SessionDataRequest, response: Response):
         # Get user
         user_doc = await db.users.find_one({"user_id": user_id}, {"_id": 0})
         
-        return User(**user_doc)
+        # Return user data WITH session_token for mobile apps
+        return {
+            **user_doc,
+            "session_token": session_token  # Mobile needs this to store in AsyncStorage
+        }
         
     except httpx.RequestError as e:
-        raise HTTPException(status_code=500, detail=f"Auth service error: {str(e)}")
+        raise HTTPException(status_code=500, detail="Authentication service unavailable")
 
 @api_router.get("/auth/me")
 async def get_me(request: Request, authorization: Optional[str] = Header(None)):
@@ -321,7 +325,11 @@ async def ask_question(
         
     except Exception as e:
         logging.error(f"Error in ask_question: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to generate response: {str(e)}")
+        # NEVER expose technical errors to users!
+        raise HTTPException(
+            status_code=500, 
+            detail="We're having trouble processing your question. Please try again."
+        )
 
 @api_router.get("/conversations")
 async def get_conversations(

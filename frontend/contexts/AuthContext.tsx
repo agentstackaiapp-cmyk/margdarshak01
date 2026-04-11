@@ -120,12 +120,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             if (response.ok) {
               const userData = await response.json();
               
-              // Store session token for mobile
-              const sessionToken = sessionId; // Backend should return this
-              await AsyncStorage.setItem('session_token', sessionToken);
+              // CRITICAL: Store session token returned from backend
+              if (userData.session_token) {
+                await AsyncStorage.setItem('session_token', userData.session_token);
+                console.log('✅ Mobile: Session token stored successfully');
+              }
               
               setUser(userData);
               setIsAuthenticated(true);
+            } else {
+              console.error('Failed to create session');
             }
           }
         }

@@ -76,17 +76,21 @@ export default function AskScreen() {
         }),
       });
 
-      if (!response.ok) {
-        throw new Error('Failed to get response');
+      if (response.ok) {
+        const data = await response.json();
+        // Navigate to conversation view
+        router.push(`/conversation/${data.conversation_id}`);
+      } else if (response.status === 401) {
+        Alert.alert('Sign In Required', 'Please sign in to ask questions');
+        router.replace('/');
+      } else {
+        // User-friendly message - NEVER show technical errors!
+        Alert.alert('Unable to Process', 'We\'re having trouble right now. Please try again in a moment.');
       }
-
-      const data = await response.json();
-
-      // Navigate to conversation view
-      router.push(`/conversation/${data.conversation_id}`);
     } catch (error) {
       console.error('Error:', error);
-      Alert.alert('Error', 'Failed to get guidance. Please try again.');
+      // User-friendly message - NEVER show technical errors!
+      Alert.alert('Connection Error', 'Please check your internet connection and try again.');
     } finally {
       setLoading(false);
     }
