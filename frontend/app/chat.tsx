@@ -14,7 +14,6 @@ import {
   Platform,
   Alert,
   Keyboard,
-  Dimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -26,9 +25,6 @@ import * as Speech from 'expo-speech';
 import * as Haptics from 'expo-haptics';
 import ChatBubble from '../components/ChatBubble';
 import TypingIndicator from '../components/TypingIndicator';
-import VoiceWaveAnimation from '../components/VoiceWaveAnimation';
-
-const { height } = Dimensions.get('window');
 
 interface Message {
   id: string;
@@ -45,18 +41,16 @@ export default function ChatScreen() {
   const [messages, setMessages] = useState<Message[]>([
     {
       id: 'welcome',
-      text: 'Namaste! I\'m Margdarshak, your spiritual guide. Ask me anything about life, dharma, or ancient wisdom from Hindu scriptures. 🙏',
+      text: "Namaste! I'm Margdarshak, your spiritual guide. Ask me anything about life, dharma, or ancient wisdom from Hindu scriptures.",
       isUser: false,
       timestamp: new Date(),
     }
   ]);
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
   const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
 
   useEffect(() => {
-    // Scroll to bottom when new messages arrive
     if (messages.length > 1) {
       setTimeout(() => {
         flatListRef.current?.scrollToEnd({ animated: true });
@@ -74,24 +68,22 @@ export default function ChatScreen() {
       timestamp: new Date(),
     };
 
-    // Add user message immediately
     setMessages(prev => [...prev, userMessage]);
     const question = inputText.trim();
     setInputText('');
     Keyboard.dismiss();
     setIsLoading(true);
 
-    // Haptic feedback
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (Haptics.impactAsync) {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    }
 
     try {
       const { authenticatedFetch } = await import('../utils/api');
       
       const response = await authenticatedFetch('/api/ask', {
         method: 'POST',
-        body: JSON.stringify({
-          question: question,
-        }),
+        body: JSON.stringify({ question: question }),
       });
 
       if (response.ok) {
@@ -106,8 +98,9 @@ export default function ChatScreen() {
         
         setMessages(prev => [...prev, aiMessage]);
         
-        // Haptic feedback for AI response
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        if (Haptics.notificationAsync) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
       } else if (response.status === 401) {
         Alert.alert('Sign In Required', 'Please sign in to continue');
         router.replace('/');
@@ -115,38 +108,34 @@ export default function ChatScreen() {
         Alert.alert('Unable to Process', 'Please try again in a moment.');
       }
     } catch (error) {
-      console.error('Error sending message:', error);
+      console.error('Error:', error);
       Alert.alert('Connection Error', 'Please check your internet connection.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleVoiceInput = async () => {
-    // Placeholder for voice input
-    // In production, use expo-speech recognition or Web Speech API
+  const handleVoiceInput = () => {
     Alert.alert(
       'Voice Input',
-      'Voice input feature coming soon! For now, please type your question.',
+      'Voice input coming soon! Please type your question for now.',
       [{ text: 'OK' }]
     );
   };
 
   const handlePlayVoice = (messageId: string, text: string) => {
     if (playingMessageId === messageId) {
-      // Stop playing
       Speech.stop();
       setPlayingMessageId(null);
     } else {
-      // Start playing
       setPlayingMessageId(messageId);
       Speech.speak(text, {
         onDone: () => setPlayingMessageId(null),
         onStopped: () => setPlayingMessageId(null),
         onError: () => setPlayingMessageId(null),
-        language: 'en-IN', // Indian English for better pronunciation
+        language: 'en-IN',
         pitch: 1.0,
-        rate: 0.9, // Slightly slower for clarity
+        rate: 0.9,
       });
     }
   };
@@ -163,7 +152,6 @@ export default function ChatScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Header */}
       <LinearGradient
         colors={[colors.saffron, colors.saffronDark]}
         start={{ x: 0, y: 0 }}
@@ -171,11 +159,11 @@ export default function ChatScreen() {
         style={styles.header}
       >
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name=\"chevron-back\" size={28} color={colors.white} />
+          <Ionicons name="chevron-back" size={28} color={colors.white} />
         </TouchableOpacity>
         <View style={styles.headerContent}>
           <View style={styles.headerAvatar}>
-            <Ionicons name=\"flower\" size={24} color={colors.saffron} />
+            <Ionicons name="flower" size={24} color={colors.saffron} />
           </View>
           <View>
             <Text style={styles.headerTitle}>Margdarshak</Text>
@@ -185,7 +173,6 @@ export default function ChatScreen() {
         <View style={{ width: 40 }} />
       </LinearGradient>
 
-      {/* Messages */}
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.chatContainer}
@@ -201,12 +188,11 @@ export default function ChatScreen() {
           ListFooterComponent={isLoading ? <TypingIndicator /> : null}
         />
 
-        {/* Input Area */}
         <View style={styles.inputContainer}>
           <View style={styles.inputWrapper}>
             <TextInput
               style={styles.input}
-              placeholder=\"Ask about dharma, life, or wisdom...\"
+              placeholder="Ask about dharma, life, or wisdom..."
               placeholderTextColor={colors.textLight}
               value={inputText}
               onChangeText={setInputText}
@@ -228,7 +214,7 @@ export default function ChatScreen() {
                   end={{ x: 1, y: 1 }}
                   style={styles.sendButtonGradient}
                 >
-                  <Ionicons name=\"send\" size={20} color={colors.white} />
+                  <Ionicons name="send" size={20} color={colors.white} />
                 </LinearGradient>
               </TouchableOpacity>
             ) : (
@@ -238,7 +224,7 @@ export default function ChatScreen() {
                 disabled={isLoading}
                 activeOpacity={0.7}
               >
-                <Ionicons name=\"mic\" size={24} color={colors.saffron} />
+                <Ionicons name="mic" size={24} color={colors.saffron} />
               </TouchableOpacity>
             )}
           </View>
@@ -259,11 +245,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 4,
   },
   backButton: {
     width: 40,
