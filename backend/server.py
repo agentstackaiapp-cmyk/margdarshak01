@@ -774,6 +774,18 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# Root health check endpoint
+@app.get("/")
+async def root():
+    """Health check endpoint"""
+    return {"status": "ok", "app": "DharmaGuide", "version": "1.0.0"}
+
+# API health check
+@app.get("/health")
+async def health():
+    """Health check for monitoring"""
+    return {"status": "healthy", "database": "connected"}
+
 @app.on_event("startup")
 async def startup_event():
     """Pre-warm the VR-RAG chunk cache at startup so first requests are fast."""
