@@ -1,21 +1,22 @@
+import { useEffect } from 'react';
 import { Stack } from 'expo-router';
-import { AuthProvider } from '../contexts/AuthContext';
-import { ProtectedRoute } from '../components/ProtectedRoute';
+import { StatusBar } from 'expo-status-bar';
+import { useAuthStore } from '../store/authStore';
 
 export default function RootLayout() {
+  const loadSession = useAuthStore((s) => s.loadSession);
+
+  useEffect(() => {
+    loadSession();
+  }, []);
+
   return (
-    <AuthProvider>
-      <ProtectedRoute>
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="index" />
-          <Stack.Screen name="auth-callback" />
-          <Stack.Screen name="home" />
-          <Stack.Screen name="ask" />
-          <Stack.Screen name="history" />
-          <Stack.Screen name="profile" />
-          <Stack.Screen name="conversation/[id]" />
-        </Stack>
-      </ProtectedRoute>
-    </AuthProvider>
+    <>
+      <StatusBar style="light" />
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="index" />
+        <Stack.Screen name="chat/[id]" options={{ headerShown: true, headerTitle: 'Conversation', headerBackTitle: 'Back' }} />
+      </Stack>
+    </>
   );
 }

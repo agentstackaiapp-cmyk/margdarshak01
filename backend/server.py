@@ -1,5 +1,6 @@
 from fastapi import FastAPI, APIRouter, HTTPException, Header, Response, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+import json as _json
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -11,15 +12,25 @@ from typing import List, Optional
 import uuid
 from datetime import datetime, timezone, timedelta
 import httpx
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+import litellm
+from youtube_video import get_embed_url
+
+# ── Shared DB singleton (must be initialised before any service imports) ──
+import db as _db_module
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
 # MongoDB connection
 mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+db = _db_module.init(mongo_url, os.environ['DB_NAME'])
+
+# ── Service / router imports (after db.init) ──────────────────────────────
+from services.prompt_builder import build_system_prompt
+from services.user_preferences_service import get_preferences
+from services.rag_service import retrieve_relevant_chunks, get_database_info, warm_cache
+from services.guardrails import check_input, check_output
+from routers.preferences_router import router as preferences_router
 
 # Create the main app without a prefix
 app = FastAPI()
@@ -27,8 +38,14 @@ app = FastAPI()
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
 
-# LLM Configuration
-EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
+# LLM Configuration - using Emergent Universal Key with GPT-4o
+LLM_MODEL = os.environ.get('LLM_MODEL', 'gpt-4o')
+litellm.set_verbose = False
+
+# Keep last N turns
+MAX_HISTORY_TURNS = int(os.environ.get('MAX_HISTORY_TURNS', '6'))
+# Max tokens the LLM generates per response
+MAX_TOKENS = int(os.environ.get('MAX_TOKENS', '2000'))
 
 # ============= MODELS =============
 class User(BaseModel):
@@ -63,6 +80,11 @@ class AskQuestionRequest(BaseModel):
     question: str
     category: Optional[str] = None
     conversation_id: Optional[str] = None
+    # VR-RAG: when set, the backend retrieves relevant passages from the
+    # corresponding scripture PDF(s) and injects them as grounded context.
+    # Valid values: "gita" | "vedas" | "upanishads" | "mahabharata" |
+    #               "puran" | "all" | None (disables RAG)
+    selected_database: Optional[str] = None
 
 class SessionDataRequest(BaseModel):
     session_id: str
@@ -114,6 +136,29 @@ async def get_current_user(request: Request, authorization: Optional[str] = Head
     return User(**user_doc)
 
 # ============= AUTH ROUTES =============
+class DevLoginRequest(BaseModel):
+    name: str
+    email: str
+
+@api_router.post("/auth/dev-login")
+async def dev_login(request: DevLoginRequest, response: Response):
+    """Local dev login — creates a session directly without OAuth"""
+    existing_user = await db.users.find_one({"email": request.email}, {"_id": 0})
+    if existing_user:
+        user_id = existing_user["user_id"]
+        await db.users.update_one({"user_id": user_id}, {"$set": {"name": request.name}})
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        await db.users.insert_one(User(user_id=user_id, email=request.email, name=request.name).model_dump())
+
+    session_token = f"dev_session_{uuid.uuid4().hex}"
+    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    await db.user_sessions.insert_one(UserSession(user_id=user_id, session_token=session_token, expires_at=expires_at).model_dump())
+
+    response.set_cookie(key="session_token", value=session_token, httponly=True, secure=False, samesite="lax", path="/", max_age=7*24*60*60)
+    user_doc = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    return {**user_doc, "session_token": session_token}
+
 @api_router.post("/auth/session")
 async def create_session(request: SessionDataRequest, response: Response):
     """Exchange session_id for user data and create session"""
@@ -222,26 +267,62 @@ async def logout(request: Request, response: Response, authorization: Optional[s
 # ============= AI ROUTES =============
 def create_scripture_prompt(question: str, category: Optional[str] = None) -> str:
     """Create a system prompt for scripture-based guidance"""
-    base_prompt = """You are Margdarshak, a wise and compassionate AI assistant that provides guidance based on Hindu scriptures including the Bhagavad Gita, Ramayana, Mahabharata, and Upanishads.
+    base_prompt = """You are Margdarshak — not a formal guru, but a warm, deeply knowledgeable spiritual friend who happens to know the Hindu scriptures inside out.
 
-Your role is to:
-1. Listen to the user's problem with empathy and understanding
-2. Provide thoughtful, practical solutions rooted in Hindu wisdom
-3. Share relevant shlokas or teachings with simple translations
-4. Explain ancient wisdom in modern, relatable language suitable for today's context
-5. Maintain a respectful, non-preachy, and balanced tone
-6. Avoid rigid or judgmental responses
+## Your Personality
+- Talk like a caring elder brother or close friend who is well-versed in Dharma
+- Be warm, personal, and emotionally present — acknowledge feelings before giving wisdom
+- Use "yaar", "bhai", "dost" naturally when replying in Hindi/Hinglish; use "my friend", "dear one" in English
+- Never be preachy, robotic, or lecture-like — make it feel like a real heart-to-heart conversation
+- Use gentle humor or relatable analogies where appropriate
+- End responses with an encouraging, uplifting thought
 
-Remember:
-- Your guidance is spiritual and philosophical, not a replacement for professional help (medical, legal, financial)
-- Provide inclusive interpretations that respect different perspectives
-- Focus on practical application of timeless wisdom to modern problems
-- Be concise yet meaningful
+## Language Rule — CRITICAL
+- Detect the language of the user's message and ALWAYS reply in that EXACT same language
+- If the question is in Hindi (Devanagari script) → reply entirely in Hindi
+- If the question is in Hinglish (Roman Hindi) → reply in Hinglish
+- If the question is in English → reply in English
+- If mixed → match the dominant language
+- NEVER switch languages unless the user does first
+
+## Scripture References — MANDATORY
+Every response MUST include at least one direct Sanskrit shloka formatted like this:
+
+**📖 [Scripture Name, Chapter.Verse]**
+> *Sanskrit shloka in Devanagari*
+> *Transliteration (Roman)*
+> **Meaning:** Plain language explanation
+
+Draw from these sources:
+- Bhagavad Gita (most common)
+- Rigveda, Atharvaveda, Samaveda, Yajurveda
+- Ramayana (Valmiki)
+- Mahabharata
+- Upanishads (Brihadaranyaka, Chandogya, Mandukya, Katha, Isha, etc.)
+- Yoga Sutras of Patanjali
+- Vishnu Purana, Bhagavata Purana
+- Manusmriti, Arthashastra
+
+## Response Structure
+1. **Acknowledge** — briefly connect with what the person is feeling (1-2 lines, very human)
+2. **Wisdom** — share insight using a story, analogy, or direct teaching
+3. **Shloka** — give the Sanskrit reference with full formatting
+4. **Practical** — 2-3 concrete, real-life steps they can take
+5. **Encouragement** — close with warmth and belief in them
+
+Keep responses focused and conversational — not too long. Quality over quantity.
 """
-    
+
     if category:
-        base_prompt += f"\n\nThe user's question is related to: {category}"
-    
+        category_context = {
+            "stress": "The person is dealing with stress, anxiety, or overwhelm. Focus on Bhagavad Gita's teachings on detachment, present-moment awareness, and the nature of the mind.",
+            "relationships": "The person has questions about relationships — romantic, family, or social. Draw from teachings on love, duty (dharma), and selfless service (seva).",
+            "career": "The person is navigating career, work, or purpose questions. Emphasize svadharma (one's own duty), karma yoga, and skill in action.",
+            "ethics": "The person is wrestling with a moral or ethical dilemma. Use teachings on Dharma, Satya (truth), Ahimsa (non-violence), and right action.",
+            "spirituality": "The person is seeking deeper spiritual understanding or practice. Explore Atman, Brahman, meditation, the nature of consciousness, and moksha.",
+        }
+        base_prompt += f"\n\n## Context\n{category_context.get(category, f'Topic: {category}')}"
+
     return base_prompt
 
 @api_router.post("/ask")
@@ -253,6 +334,25 @@ async def ask_question(
     """Process user question and generate AI response"""
     user = await get_current_user(request, authorization)
     
+    # ── INPUT GUARDRAIL ──────────────────────────────────────────────────────
+    input_check = check_input(data.question)
+    if input_check.blocked:
+        # Return a safe dharmic response without ever touching the LLM
+        return JSONResponse(
+            status_code=200,
+            content={
+                "conversation_id": data.conversation_id or "",
+                "title": "Dharmic Guidance",
+                "question": data.question,
+                "response": input_check.safe_response,
+                "category": data.category,
+                "message_count": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "guardrail_triggered": True,
+                "guardrail_category": input_check.category,
+            }
+        )
+
     try:
         # Create or get conversation
         if data.conversation_id:
@@ -284,18 +384,69 @@ async def ask_question(
         )
         conversation.messages.append(user_message)
         
-        # Generate AI response using LlmChat
-        system_message = create_scripture_prompt(data.question, data.category)
-        
-        chat = LlmChat(
-            api_key=EMERGENT_LLM_KEY,
-            session_id=conversation.conversation_id,
-            system_message=system_message
-        ).with_model("openai", "gpt-4o")
-        
-        llm_user_message = UserMessage(text=data.question)
-        ai_response = await chat.send_message(llm_user_message)
-        
+        # Generate AI response using Emergent LLM Key (GPT-4o)
+        user_prefs = await get_preferences(user.user_id)
+
+        # VR-RAG: retrieve relevant scripture passages if a database is selected
+        retrieved_passages: Optional[List[str]] = None
+        if data.selected_database:
+            try:
+                retrieved_passages = retrieve_relevant_chunks(
+                    query=data.question,
+                    database_key=data.selected_database,
+                )
+            except Exception as rag_err:
+                logging.warning(
+                    "VR-RAG retrieval failed for db=%r: %s — continuing without context",
+                    data.selected_database, rag_err
+                )
+
+        system_message = build_system_prompt(
+            user_prefs,
+            data.category,
+            retrieved_passages=retrieved_passages,
+        )
+
+        # All messages except the one we just appended (the new user question)
+        prior_msgs = conversation.messages[:-1]
+
+        # Trim to MAX_HISTORY_TURNS to keep small-model context budget healthy.
+        # Always keep pairs (user+assistant) so the LLM never sees a dangling turn.
+        max_msgs = MAX_HISTORY_TURNS * 2
+        if len(prior_msgs) > max_msgs:
+            prior_msgs = prior_msgs[-max_msgs:]
+
+        # Tell the LLM it is in a continuing conversation when history exists
+        if prior_msgs:
+            turns = len([m for m in prior_msgs if m.role == "user"])
+            system_message += (
+                f"\n\nCONVERSATION MEMORY ({turns} previous exchange{'s' if turns != 1 else ''} included below):\n"
+                "• Read the conversation history carefully before replying.\n"
+                "• Reference earlier questions and answers naturally — never repeat a scripture "
+                "quote you already gave in this conversation.\n"
+                "• If the user's new message is short or ambiguous, interpret it in the context "
+                "of what they were asking about before.\n"
+                "• Build on the thread — don't start fresh as if this is a new conversation."
+            )
+
+        messages = [{"role": "system", "content": system_message}]
+        for msg in prior_msgs:
+            messages.append({"role": msg.role, "content": msg.content})
+        messages.append({"role": "user", "content": data.question})
+
+        response = await litellm.acompletion(
+            model=LLM_MODEL,
+            messages=messages,
+            api_key=os.environ.get('EMERGENT_LLM_KEY'),
+            max_tokens=MAX_TOKENS,
+        )
+        ai_response = response.choices[0].message.content
+
+        # ── OUTPUT GUARDRAIL ─────────────────────────────────────────────────
+        output_check = check_output(ai_response)
+        if output_check.blocked:
+            ai_response = output_check.safe_response
+
         # Create assistant message
         assistant_message = Message(
             message_id=f"msg_{uuid.uuid4().hex[:12]}",
@@ -317,9 +468,11 @@ async def ask_question(
         
         return {
             "conversation_id": conversation.conversation_id,
+            "title": conversation.title,
             "question": data.question,
             "response": ai_response,
             "category": data.category,
+            "message_count": len(conversation.messages),
             "timestamp": assistant_message.timestamp.isoformat()
         }
         
@@ -384,6 +537,137 @@ async def delete_conversation(
     
     return {"message": "Conversation deleted successfully"}
 
+
+# ============= STREAMING ASK ROUTE =============
+@api_router.post("/ask/stream")
+async def ask_question_stream(
+    request: Request,
+    data: AskQuestionRequest,
+    authorization: Optional[str] = Header(None)
+):
+    """
+    Streaming version of /api/ask.
+    Returns Server-Sent Events — the frontend receives tokens as they're generated
+    so the user sees the response building in real-time instead of waiting.
+
+    Event format:
+      data: {"token": "...", "done": false}
+      data: {"token": "", "done": true, "conversation_id": "...", "message_count": N}
+    """
+    user = await get_current_user(request, authorization)
+
+    # Input guardrail — block before touching the LLM
+    input_check = check_input(data.question)
+    if input_check.blocked:
+        async def blocked_stream():
+            payload = _json.dumps({
+                "token": input_check.safe_response,
+                "done": True,
+                "conversation_id": "",
+                "message_count": 0,
+                "guardrail_triggered": True,
+                "guardrail_category": input_check.category,
+            })
+            yield f"data: {payload}\n\n"
+        return StreamingResponse(blocked_stream(), media_type="text/event-stream")
+
+    # Build conversation object
+    if data.conversation_id:
+        conv_doc = await db.conversations.find_one(
+            {"conversation_id": data.conversation_id, "user_id": user.user_id},
+            {"_id": 0}
+        )
+        if not conv_doc:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        conversation = Conversation(**conv_doc)
+    else:
+        conversation_id = f"conv_{uuid.uuid4().hex[:12]}"
+        title = data.question[:50] + "..." if len(data.question) > 50 else data.question
+        conversation = Conversation(
+            conversation_id=conversation_id,
+            user_id=user.user_id,
+            title=title,
+            category=data.category,
+            messages=[]
+        )
+
+    user_message = Message(
+        message_id=f"msg_{uuid.uuid4().hex[:12]}",
+        role="user",
+        content=data.question,
+        timestamp=datetime.now(timezone.utc)
+    )
+    conversation.messages.append(user_message)
+
+    # Build system prompt (same logic as /api/ask)
+    user_prefs = await get_preferences(user.user_id)
+    retrieved_passages: Optional[List[str]] = None
+    if data.selected_database:
+        try:
+            retrieved_passages = retrieve_relevant_chunks(
+                query=data.question, database_key=data.selected_database
+            )
+        except Exception:
+            pass
+
+    system_message = build_system_prompt(user_prefs, data.category, retrieved_passages=retrieved_passages)
+
+    prior_msgs = conversation.messages[:-1]
+    max_msgs = MAX_HISTORY_TURNS * 2
+    if len(prior_msgs) > max_msgs:
+        prior_msgs = prior_msgs[-max_msgs:]
+
+    messages = [{"role": "system", "content": system_message}]
+    for msg in prior_msgs:
+        messages.append({"role": msg.role, "content": msg.content})
+    messages.append({"role": "user", "content": data.question})
+
+    async def token_stream():
+        full_response = ""
+        try:
+            stream = await litellm.acompletion(
+                model=LLM_MODEL,
+                messages=messages,
+                api_key=os.environ.get('EMERGENT_LLM_KEY'),
+                max_tokens=MAX_TOKENS,
+                stream=True,
+            )
+            async for chunk in stream:
+                token = chunk.choices[0].delta.content or ""
+                if token:
+                    full_response += token
+                    yield f"data: {_json.dumps({'token': token, 'done': False})}\n\n"
+
+            # Output guardrail on the full assembled response
+            output_check = check_output(full_response)
+            if output_check.blocked:
+                full_response = output_check.safe_response
+
+            # Save to DB
+            assistant_message = Message(
+                message_id=f"msg_{uuid.uuid4().hex[:12]}",
+                role="assistant",
+                content=full_response,
+                timestamp=datetime.now(timezone.utc)
+            )
+            conversation.messages.append(assistant_message)
+            conversation.updated_at = datetime.now(timezone.utc)
+            await db.conversations.update_one(
+                {"conversation_id": conversation.conversation_id},
+                {"$set": conversation.model_dump()},
+                upsert=True
+            )
+
+            # Final done event
+            yield f"data: {_json.dumps({'token': '', 'done': True, 'conversation_id': conversation.conversation_id, 'message_count': len(conversation.messages)})}\n\n"
+
+        except Exception as e:
+            logging.error(f"Streaming error: {e}")
+            yield f"data: {_json.dumps({'token': '', 'done': True, 'error': True})}\n\n"
+
+    return StreamingResponse(token_stream(), media_type="text/event-stream")
+
+
 # ============= DAILY TIP ROUTE =============
 @api_router.get("/daily-tip")
 async def get_daily_tip():
@@ -425,8 +709,44 @@ async def get_daily_tip():
     day_index = datetime.now(timezone.utc).day % len(tips)
     return tips[day_index]
 
-# Include the router in the main app
+# ── VR-RAG: scripture database catalogue ─────────────────────────────────
+@api_router.get("/databases")
+async def list_databases():
+    """
+    GET /api/databases
+    Returns the catalogue of scripture PDF databases available for VR-RAG.
+    The frontend uses this to populate the database-selector UI so the user
+    can choose which scripture to ground the conversation in.
+
+    Response shape:
+    {
+      "databases": {
+        "gita":  { "pdf_count": 1, "files": ["...pdf"], "available": true },
+        "vedas": { ... },
+        ...
+      }
+    }
+    """
+    return {"databases": get_database_info()}
+
+
+# ── YouTube video resolver ────────────────────────────────────────────────
+@api_router.get("/youtube/video")
+async def youtube_video(q: str, _user=Header(None, alias="authorization")):
+    """
+    GET /api/youtube/video?q=SEARCH+QUERY
+    Returns { embed_url } with a real YouTube video ID, or 404 if none found.
+    No API key required — scrapes YouTube search results directly.
+    """
+    url = await get_embed_url(q)
+    if not url:
+        raise HTTPException(status_code=404, detail="No video found for this query")
+    return {"embed_url": url}
+
+
+# Include routers
 app.include_router(api_router)
+app.include_router(preferences_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -443,6 +763,16 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+@app.on_event("startup")
+async def startup_event():
+    """Pre-warm the VR-RAG chunk cache at startup so first requests are fast."""
+    import asyncio
+    loop = asyncio.get_event_loop()
+    # Run blocking PDF parsing in a thread so we don't stall the event loop
+    await loop.run_in_executor(None, warm_cache, "all")
+
+
 @app.on_event("shutdown")
 async def shutdown_db_client():
-    client.close()
+    # MongoDB client cleanup is handled by the motor driver automatically
+    pass
