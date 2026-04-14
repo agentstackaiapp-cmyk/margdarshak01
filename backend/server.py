@@ -39,7 +39,8 @@ app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
 # LLM Configuration - using Emergent Universal Key with GPT-4o
-LLM_MODEL = os.environ.get('LLM_MODEL', 'gpt-4o')
+LLM_MODEL = os.environ.get('LLM_MODEL', 'openai/gpt-4o')
+print(f"DEBUG: LLM_MODEL loaded as: {LLM_MODEL}")
 litellm.set_verbose = False
 
 # Keep last N turns
@@ -438,6 +439,7 @@ async def ask_question(
             model=LLM_MODEL,
             messages=messages,
             api_key=os.environ.get('EMERGENT_LLM_KEY'),
+            base_url="https://api.emergent.sh/v1",
             max_tokens=MAX_TOKENS,
         )
         ai_response = response.choices[0].message.content
@@ -629,6 +631,7 @@ async def ask_question_stream(
                 model=LLM_MODEL,
                 messages=messages,
                 api_key=os.environ.get('EMERGENT_LLM_KEY'),
+                base_url="https://api.emergent.sh/v1",
                 max_tokens=MAX_TOKENS,
                 stream=True,
             )

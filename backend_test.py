@@ -11,8 +11,8 @@ import os
 from datetime import datetime
 from typing import Dict, Any, Optional
 
-# Get backend URL from environment
-BACKEND_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://bhakti-store-ready.preview.emergentagent.com')
+# Get backend URL from environment - use localhost for testing
+BACKEND_URL = os.environ.get('EXPO_BACKEND_URL', 'http://localhost:8001')
 API_BASE = f"{BACKEND_URL}/api"
 
 class TestResults:

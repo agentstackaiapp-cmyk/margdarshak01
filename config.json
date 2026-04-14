@@ -1,0 +1,14 @@
+{
+  "project_name": "DharmaGuide",
+  "version": "1.0.0",
+  "backend": {
+    "host": "0.0.0.0",
+    "port": 8001
+  },
+  "frontend": {
+    "port": 3000
+  },
+  "database": {
+    "name": "dharmaguide"
+  }
+}
