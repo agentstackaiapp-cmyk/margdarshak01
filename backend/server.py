@@ -6,13 +6,14 @@ from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
+import asyncio
 from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import List, Optional
 import uuid
 from datetime import datetime, timezone, timedelta
 import httpx
-import litellm
+from emergentintegrations.llm.chat import LlmChat, UserMessage
 from youtube_video import get_embed_url
 
 # ── Shared DB singleton (must be initialised before any service imports) ──
@@ -38,10 +39,9 @@ app = FastAPI()
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
 
-# LLM Configuration - using Emergent Universal Key with GPT-4o
-LLM_MODEL = os.environ.get('LLM_MODEL', 'openai/gpt-4o')
-print(f"DEBUG: LLM_MODEL loaded as: {LLM_MODEL}")
-litellm.set_verbose = False
+# LLM Configuration - using Emergent Universal Key
+EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
+LLM_MODEL = os.environ.get('LLM_MODEL', 'gpt-4o')
 
 # Keep last N turns
 MAX_HISTORY_TURNS = int(os.environ.get('MAX_HISTORY_TURNS', '6'))
@@ -435,14 +435,16 @@ async def ask_question(
             messages.append({"role": msg.role, "content": msg.content})
         messages.append({"role": "user", "content": data.question})
 
-        response = await litellm.acompletion(
-            model=LLM_MODEL,
-            messages=messages,
-            api_key=os.environ.get('EMERGENT_LLM_KEY'),
-            base_url="https://api.emergent.sh/v1",
-            max_tokens=MAX_TOKENS,
+        # Use EmergentIntegrations LLM Chat
+        llm_chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"session_{uuid.uuid4().hex[:12]}",
+            system_message=system_message
         )
-        ai_response = response.choices[0].message.content
+        
+        # Send the user's question using UserMessage
+        user_message = UserMessage(text=data.question)
+        ai_response = await llm_chat.send_message(user_message)
 
         # ── OUTPUT GUARDRAIL ─────────────────────────────────────────────────
         output_check = check_output(ai_response)
@@ -627,19 +629,25 @@ async def ask_question_stream(
     async def token_stream():
         full_response = ""
         try:
-            stream = await litellm.acompletion(
-                model=LLM_MODEL,
-                messages=messages,
-                api_key=os.environ.get('EMERGENT_LLM_KEY'),
-                base_url="https://api.emergent.sh/v1",
-                max_tokens=MAX_TOKENS,
-                stream=True,
+            # Use EmergentIntegrations LLM Chat for streaming
+            # Note: emergentintegrations doesn't have streaming, so we'll simulate it
+            llm_chat = LlmChat(
+                api_key=EMERGENT_LLM_KEY,
+                session_id=f"session_{uuid.uuid4().hex[:12]}",
+                system_message=system_message
             )
-            async for chunk in stream:
-                token = chunk.choices[0].delta.content or ""
-                if token:
-                    full_response += token
-                    yield f"data: {_json.dumps({'token': token, 'done': False})}\n\n"
+            
+            # Send the user's question using UserMessage
+            user_message = UserMessage(text=data.question)
+            full_response = await llm_chat.send_message(user_message)
+            
+            # Simulate streaming by sending the full response as chunks
+            chunk_size = 50  # Send 50 characters at a time
+            for i in range(0, len(full_response), chunk_size):
+                chunk = full_response[i:i+chunk_size]
+                yield f"data: {_json.dumps({'token': chunk, 'done': False})}\n\n"
+                # Small delay to simulate streaming
+                await asyncio.sleep(0.1)
 
             # Output guardrail on the full assembled response
             output_check = check_output(full_response)

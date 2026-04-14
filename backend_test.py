@@ -1,454 +1,356 @@
 #!/usr/bin/env python3
 """
-Comprehensive Backend API Testing for Margdarshak (DharmaGuide)
-Testing production-readiness with focus on mobile compatibility
+DharmaGuide Backend API Testing Suite
+Tests all backend endpoints after LLM integration fix with emergentintegrations library.
 """
 
 import asyncio
 import httpx
 import json
-import os
 from datetime import datetime
-from typing import Dict, Any, Optional
+import sys
 
-# Get backend URL from environment - use localhost for testing
-BACKEND_URL = os.environ.get('EXPO_BACKEND_URL', 'http://localhost:8001')
-API_BASE = f"{BACKEND_URL}/api"
+# Backend URL - using local backend since external URL is not accessible
+BACKEND_URL = "http://localhost:8001/api"
 
-class TestResults:
+class DharmaGuideAPITester:
     def __init__(self):
-        self.passed = 0
-        self.failed = 0
-        self.results = []
+        self.session_token = None
+        self.user_data = None
+        self.conversation_id = None
+        self.test_results = []
         
-    def add_result(self, test_name: str, passed: bool, details: str = ""):
-        self.results.append({
+    def log_test(self, test_name, status, details=""):
+        """Log test result"""
+        result = {
             "test": test_name,
-            "passed": passed,
+            "status": status,
             "details": details,
             "timestamp": datetime.now().isoformat()
-        })
-        if passed:
-            self.passed += 1
-        else:
-            self.failed += 1
-            
-    def print_summary(self):
-        print(f"\n{'='*60}")
-        print(f"BACKEND API TEST SUMMARY")
-        print(f"{'='*60}")
-        print(f"✅ PASSED: {self.passed}")
-        print(f"❌ FAILED: {self.failed}")
-        print(f"TOTAL: {self.passed + self.failed}")
-        print(f"{'='*60}")
-        
-        for result in self.results:
-            status = "✅" if result["passed"] else "❌"
-            print(f"{status} {result['test']}")
-            if result["details"]:
-                print(f"   Details: {result['details']}")
-        print()
-
-class MargdarshakAPITester:
-    def __init__(self):
-        self.results = TestResults()
-        self.session_token = None
-        self.test_user_data = None
-        
-    async def test_daily_tip_endpoint(self):
-        """Test GET /api/daily-tip (public endpoint)"""
+        }
+        self.test_results.append(result)
+        status_icon = "✅" if status == "PASS" else "❌" if status == "FAIL" else "⚠️"
+        print(f"{status_icon} {test_name}: {status}")
+        if details:
+            print(f"   Details: {details}")
+    
+    async def test_dev_login(self):
+        """Test POST /api/auth/dev-login"""
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.get(f"{API_BASE}/daily-tip")
+                response = await client.post(
+                    f"{BACKEND_URL}/auth/dev-login",
+                    json={
+                        "name": "Spiritual Seeker",
+                        "email": "seeker@dharma.com"
+                    }
+                )
+                
+                if response.status_code == 200:
+                    data = response.json()
+                    if "session_token" in data and "user_id" in data:
+                        self.session_token = data["session_token"]
+                        self.user_data = data
+                        self.log_test("Dev Login", "PASS", f"User: {data.get('name')} ({data.get('email')})")
+                        return True
+                    else:
+                        self.log_test("Dev Login", "FAIL", "Missing session_token or user_id in response")
+                        return False
+                else:
+                    self.log_test("Dev Login", "FAIL", f"HTTP {response.status_code}: {response.text}")
+                    return False
+                    
+        except Exception as e:
+            self.log_test("Dev Login", "FAIL", f"Exception: {str(e)}")
+            return False
+    
+    async def test_auth_me(self):
+        """Test GET /api/auth/me with Bearer token"""
+        if not self.session_token:
+            self.log_test("Auth Me", "SKIP", "No session token available")
+            return False
+            
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.get(
+                    f"{BACKEND_URL}/auth/me",
+                    headers={"Authorization": f"Bearer {self.session_token}"}
+                )
+                
+                if response.status_code == 200:
+                    data = response.json()
+                    if "user_id" in data and "email" in data:
+                        self.log_test("Auth Me", "PASS", f"Retrieved user: {data.get('name')}")
+                        return True
+                    else:
+                        self.log_test("Auth Me", "FAIL", "Missing user data in response")
+                        return False
+                else:
+                    self.log_test("Auth Me", "FAIL", f"HTTP {response.status_code}: {response.text}")
+                    return False
+                    
+        except Exception as e:
+            self.log_test("Auth Me", "FAIL", f"Exception: {str(e)}")
+            return False
+    
+    async def test_daily_tip(self):
+        """Test GET /api/daily-tip"""
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.get(f"{BACKEND_URL}/daily-tip")
                 
                 if response.status_code == 200:
                     data = response.json()
                     required_fields = ["quote", "translation", "source", "message"]
-                    
                     if all(field in data for field in required_fields):
-                        self.results.add_result(
-                            "Daily Tip Endpoint Structure", 
-                            True, 
-                            f"Returns Sanskrit quote with translation from {data.get('source', 'unknown')}"
-                        )
+                        self.log_test("Daily Tip", "PASS", f"Sanskrit: {data['quote'][:30]}... Source: {data['source']}")
+                        return True
                     else:
                         missing = [f for f in required_fields if f not in data]
-                        self.results.add_result(
-                            "Daily Tip Endpoint Structure", 
-                            False, 
-                            f"Missing fields: {missing}"
-                        )
+                        self.log_test("Daily Tip", "FAIL", f"Missing fields: {missing}")
+                        return False
                 else:
-                    self.results.add_result(
-                        "Daily Tip Endpoint", 
-                        False, 
-                        f"HTTP {response.status_code}: {response.text}"
-                    )
+                    self.log_test("Daily Tip", "FAIL", f"HTTP {response.status_code}: {response.text}")
+                    return False
                     
         except Exception as e:
-            self.results.add_result(
-                "Daily Tip Endpoint", 
-                False, 
-                f"Connection error: {str(e)}"
-            )
+            self.log_test("Daily Tip", "FAIL", f"Exception: {str(e)}")
+            return False
     
-    async def test_auth_session_invalid_session_id(self):
-        """Test POST /api/auth/session with invalid session_id"""
+    async def test_ask_question(self):
+        """Test POST /api/ask - CRITICAL LLM integration test"""
+        if not self.session_token:
+            self.log_test("Ask Question (LLM)", "SKIP", "No session token available")
+            return False
+            
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=60.0) as client:  # Longer timeout for LLM
                 response = await client.post(
-                    f"{API_BASE}/auth/session",
-                    json={"session_id": "invalid_session_12345"}
-                )
-                
-                if response.status_code == 401:
-                    error_data = response.json()
-                    # Check that error message is user-friendly (no technical details)
-                    error_detail = error_data.get("detail", "")
-                    
-                    # Check for technical error exposure
-                    technical_terms = ["litellm", "BadRequestError", "traceback", "Exception", "stack"]
-                    has_technical_error = any(term.lower() in error_detail.lower() for term in technical_terms)
-                    
-                    if has_technical_error:
-                        self.results.add_result(
-                            "Auth Error Handling - No Technical Exposure", 
-                            False, 
-                            f"Technical error exposed: {error_detail}"
-                        )
-                    else:
-                        self.results.add_result(
-                            "Auth Error Handling - No Technical Exposure", 
-                            True, 
-                            f"User-friendly error: {error_detail}"
-                        )
-                        
-                    self.results.add_result(
-                        "Auth Session Invalid ID Rejection", 
-                        True, 
-                        "Properly rejects invalid session_id with 401"
-                    )
-                else:
-                    self.results.add_result(
-                        "Auth Session Invalid ID Rejection", 
-                        False, 
-                        f"Expected 401, got {response.status_code}: {response.text}"
-                    )
-                    
-        except Exception as e:
-            self.results.add_result(
-                "Auth Session Invalid ID Test", 
-                False, 
-                f"Connection error: {str(e)}"
-            )
-    
-    async def test_protected_endpoints_without_auth(self):
-        """Test protected endpoints without authentication"""
-        protected_endpoints = [
-            ("GET", "/auth/me", "Get Current User"),
-            ("POST", "/ask", "AI Guidance"),
-            ("GET", "/conversations", "Get Conversations"),
-            ("GET", "/conversations/test123", "Get Specific Conversation")
-        ]
-        
-        for method, endpoint, name in protected_endpoints:
-            try:
-                async with httpx.AsyncClient(timeout=30.0) as client:
-                    if method == "GET":
-                        response = await client.get(f"{API_BASE}{endpoint}")
-                    elif method == "POST":
-                        response = await client.post(
-                            f"{API_BASE}{endpoint}",
-                            json={"question": "Test question"}
-                        )
-                    
-                    if response.status_code == 401:
-                        error_data = response.json()
-                        error_detail = error_data.get("detail", "")
-                        
-                        # Check for technical error exposure
-                        technical_terms = ["litellm", "BadRequestError", "traceback", "Exception"]
-                        has_technical_error = any(term.lower() in error_detail.lower() for term in technical_terms)
-                        
-                        if has_technical_error:
-                            self.results.add_result(
-                                f"{name} - No Technical Error Exposure", 
-                                False, 
-                                f"Technical error exposed: {error_detail}"
-                            )
-                        else:
-                            self.results.add_result(
-                                f"{name} - Auth Protection", 
-                                True, 
-                                "Properly protected with user-friendly error"
-                            )
-                    else:
-                        self.results.add_result(
-                            f"{name} - Auth Protection", 
-                            False, 
-                            f"Expected 401, got {response.status_code}"
-                        )
-                        
-            except Exception as e:
-                self.results.add_result(
-                    f"{name} - Auth Protection Test", 
-                    False, 
-                    f"Connection error: {str(e)}"
-                )
-    
-    async def test_mobile_bearer_token_simulation(self):
-        """Simulate mobile app authentication with Bearer token"""
-        # Since we can't get a real session_token without valid Emergent OAuth,
-        # we'll test the Bearer token parsing logic with a mock token
-        
-        mock_token = "mock_session_token_12345"
-        
-        try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                # Test Bearer token parsing
-                response = await client.get(
-                    f"{API_BASE}/auth/me",
-                    headers={"Authorization": f"Bearer {mock_token}"}
-                )
-                
-                if response.status_code == 401:
-                    error_data = response.json()
-                    error_detail = error_data.get("detail", "")
-                    
-                    # Should be "Invalid session" not "Not authenticated"
-                    # This means Bearer token was parsed correctly
-                    if "Invalid session" in error_detail:
-                        self.results.add_result(
-                            "Mobile Bearer Token Parsing", 
-                            True, 
-                            "Bearer token correctly parsed and validated"
-                        )
-                    elif "Not authenticated" in error_detail:
-                        self.results.add_result(
-                            "Mobile Bearer Token Parsing", 
-                            False, 
-                            "Bearer token not parsed - mobile apps won't work"
-                        )
-                    else:
-                        self.results.add_result(
-                            "Mobile Bearer Token Parsing", 
-                            True, 
-                            f"Token processed: {error_detail}"
-                        )
-                else:
-                    self.results.add_result(
-                        "Mobile Bearer Token Parsing", 
-                        False, 
-                        f"Unexpected response: {response.status_code}"
-                    )
-                    
-        except Exception as e:
-            self.results.add_result(
-                "Mobile Bearer Token Test", 
-                False, 
-                f"Connection error: {str(e)}"
-            )
-    
-    async def test_ai_guidance_error_handling(self):
-        """Test AI guidance endpoint error handling"""
-        # Test with invalid Bearer token to check error handling
-        try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.post(
-                    f"{API_BASE}/ask",
-                    headers={"Authorization": "Bearer invalid_token"},
+                    f"{BACKEND_URL}/ask",
+                    headers={"Authorization": f"Bearer {self.session_token}"},
                     json={
-                        "question": "What is the meaning of life according to Hindu scriptures?",
-                        "category": "spirituality"
+                        "question": "I am feeling stressed about my career. What does the Bhagavad Gita say about finding purpose in work?",
+                        "category": "stress"
                     }
                 )
                 
-                if response.status_code == 401:
-                    error_data = response.json()
-                    error_detail = error_data.get("detail", "")
-                    
-                    # Check for technical error exposure
-                    technical_terms = ["litellm", "BadRequestError", "traceback", "Exception", "gpt"]
-                    has_technical_error = any(term.lower() in error_detail.lower() for term in technical_terms)
-                    
-                    if has_technical_error:
-                        self.results.add_result(
-                            "AI Guidance Error Handling", 
-                            False, 
-                            f"Technical error exposed: {error_detail}"
-                        )
+                if response.status_code == 200:
+                    data = response.json()
+                    required_fields = ["conversation_id", "response", "question"]
+                    if all(field in data for field in required_fields):
+                        self.conversation_id = data["conversation_id"]
+                        response_text = data["response"]
+                        
+                        # Check if response is substantial (not just error message)
+                        if len(response_text) > 100:
+                            # Check for scripture references (key indicator of working LLM)
+                            has_scripture = any(keyword in response_text.lower() for keyword in 
+                                              ["bhagavad", "gita", "sanskrit", "shloka", "verse", "chapter"])
+                            
+                            if has_scripture:
+                                self.log_test("Ask Question (LLM)", "PASS", 
+                                            f"Generated {len(response_text)} chars with scripture references")
+                                return True
+                            else:
+                                self.log_test("Ask Question (LLM)", "WARN", 
+                                            f"Response generated but lacks scripture references: {response_text[:100]}...")
+                                return False
+                        else:
+                            self.log_test("Ask Question (LLM)", "FAIL", 
+                                        f"Response too short, likely error: {response_text}")
+                            return False
                     else:
-                        self.results.add_result(
-                            "AI Guidance Error Handling", 
-                            True, 
-                            "User-friendly auth error handling"
-                        )
+                        missing = [f for f in required_fields if f not in data]
+                        self.log_test("Ask Question (LLM)", "FAIL", f"Missing fields: {missing}")
+                        return False
                 else:
-                    self.results.add_result(
-                        "AI Guidance Error Handling", 
-                        False, 
-                        f"Expected 401, got {response.status_code}"
-                    )
+                    self.log_test("Ask Question (LLM)", "FAIL", f"HTTP {response.status_code}: {response.text}")
+                    return False
                     
         except Exception as e:
-            self.results.add_result(
-                "AI Guidance Error Test", 
-                False, 
-                f"Connection error: {str(e)}"
-            )
+            self.log_test("Ask Question (LLM)", "FAIL", f"Exception: {str(e)}")
+            return False
     
-    async def test_conversation_endpoints_mobile_auth(self):
-        """Test conversation endpoints with mobile Bearer token simulation"""
-        mock_token = "mock_session_token_67890"
-        
-        endpoints = [
-            ("GET", "/conversations", "Get Conversations List"),
-            ("GET", "/conversations/mock_conv_123", "Get Specific Conversation")
-        ]
-        
-        for method, endpoint, name in endpoints:
-            try:
-                async with httpx.AsyncClient(timeout=30.0) as client:
-                    response = await client.get(
-                        f"{API_BASE}{endpoint}",
-                        headers={"Authorization": f"Bearer {mock_token}"}
-                    )
+    async def test_ask_stream(self):
+        """Test POST /api/ask/stream - Streaming LLM responses"""
+        if not self.session_token:
+            self.log_test("Ask Stream", "SKIP", "No session token available")
+            return False
+            
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                async with client.stream(
+                    "POST",
+                    f"{BACKEND_URL}/ask/stream",
+                    headers={"Authorization": f"Bearer {self.session_token}"},
+                    json={
+                        "question": "What is dharma in simple terms?",
+                        "category": "spirituality"
+                    }
+                ) as response:
                     
-                    if response.status_code == 401:
-                        error_data = response.json()
-                        error_detail = error_data.get("detail", "")
+                    if response.status_code == 200:
+                        tokens_received = 0
+                        done_received = False
                         
-                        # Check Bearer token was processed (not "Not authenticated")
-                        if "Invalid session" in error_detail:
-                            self.results.add_result(
-                                f"{name} - Mobile Auth Support", 
-                                True, 
-                                "Bearer token correctly processed"
-                            )
+                        async for line in response.aiter_lines():
+                            if line.startswith("data: "):
+                                try:
+                                    data = json.loads(line[6:])  # Remove "data: " prefix
+                                    if data.get("token"):
+                                        tokens_received += 1
+                                    if data.get("done"):
+                                        done_received = True
+                                        break
+                                except json.JSONDecodeError:
+                                    continue
+                        
+                        if tokens_received > 0 and done_received:
+                            self.log_test("Ask Stream", "PASS", f"Received {tokens_received} tokens, stream completed")
+                            return True
                         else:
-                            self.results.add_result(
-                                f"{name} - Mobile Auth Support", 
-                                False, 
-                                f"Bearer token not processed: {error_detail}"
-                            )
-                    elif response.status_code == 404 and "Conversation not found" in response.text:
-                        # This means auth passed but conversation doesn't exist
-                        self.results.add_result(
-                            f"{name} - Mobile Auth Support", 
-                            True, 
-                            "Bearer token processed, reached business logic"
-                        )
+                            self.log_test("Ask Stream", "FAIL", f"Tokens: {tokens_received}, Done: {done_received}")
+                            return False
                     else:
-                        self.results.add_result(
-                            f"{name} - Mobile Auth Support", 
-                            False, 
-                            f"Unexpected response: {response.status_code}"
-                        )
+                        self.log_test("Ask Stream", "FAIL", f"HTTP {response.status_code}")
+                        return False
                         
-            except Exception as e:
-                self.results.add_result(
-                    f"{name} - Mobile Auth Test", 
-                    False, 
-                    f"Connection error: {str(e)}"
-                )
+        except Exception as e:
+            self.log_test("Ask Stream", "FAIL", f"Exception: {str(e)}")
+            return False
     
-    async def test_session_token_in_response(self):
-        """Test that auth/session returns session_token in response body for mobile apps"""
-        # This test simulates what would happen with a valid session_id
-        # We can't test with real Emergent OAuth, but we can verify the endpoint structure
-        
+    async def test_conversations_list(self):
+        """Test GET /api/conversations"""
+        if not self.session_token:
+            self.log_test("Conversations List", "SKIP", "No session token available")
+            return False
+            
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.post(
-                    f"{API_BASE}/auth/session",
-                    json={"session_id": "test_session_for_structure_check"}
+                response = await client.get(
+                    f"{BACKEND_URL}/conversations",
+                    headers={"Authorization": f"Bearer {self.session_token}"}
                 )
                 
-                # We expect 401 for invalid session_id, but let's check the error structure
-                if response.status_code == 401:
-                    # This is expected - we're testing with invalid session_id
-                    # But the endpoint exists and processes the request
-                    self.results.add_result(
-                        "Auth Session Endpoint Exists", 
-                        True, 
-                        "POST /api/auth/session endpoint is accessible"
-                    )
-                    
-                    # Check error format
-                    error_data = response.json()
-                    if "detail" in error_data:
-                        self.results.add_result(
-                            "Auth Session Error Format", 
-                            True, 
-                            "Returns proper JSON error format"
-                        )
+                if response.status_code == 200:
+                    data = response.json()
+                    if isinstance(data, list):
+                        if len(data) > 0:
+                            # Check if conversation from ask test exists
+                            conv_found = any(conv.get("conversation_id") == self.conversation_id for conv in data)
+                            if conv_found:
+                                self.log_test("Conversations List", "PASS", f"Found {len(data)} conversations including test conversation")
+                            else:
+                                self.log_test("Conversations List", "PASS", f"Found {len(data)} conversations (test conversation not found)")
+                        else:
+                            self.log_test("Conversations List", "PASS", "Empty conversation list (expected for new user)")
+                        return True
                     else:
-                        self.results.add_result(
-                            "Auth Session Error Format", 
-                            False, 
-                            "Invalid error response format"
-                        )
+                        self.log_test("Conversations List", "FAIL", f"Expected list, got: {type(data)}")
+                        return False
                 else:
-                    self.results.add_result(
-                        "Auth Session Endpoint", 
-                        False, 
-                        f"Unexpected response: {response.status_code}"
-                    )
+                    self.log_test("Conversations List", "FAIL", f"HTTP {response.status_code}: {response.text}")
+                    return False
                     
         except Exception as e:
-            self.results.add_result(
-                "Auth Session Endpoint Test", 
-                False, 
-                f"Connection error: {str(e)}"
-            )
+            self.log_test("Conversations List", "FAIL", f"Exception: {str(e)}")
+            return False
+    
+    async def test_conversation_detail(self):
+        """Test GET /api/conversations/{id}"""
+        if not self.session_token or not self.conversation_id:
+            self.log_test("Conversation Detail", "SKIP", "No session token or conversation ID available")
+            return False
+            
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.get(
+                    f"{BACKEND_URL}/conversations/{self.conversation_id}",
+                    headers={"Authorization": f"Bearer {self.session_token}"}
+                )
+                
+                if response.status_code == 200:
+                    data = response.json()
+                    required_fields = ["conversation_id", "messages", "title"]
+                    if all(field in data for field in required_fields):
+                        messages = data["messages"]
+                        if len(messages) >= 2:  # Should have user + assistant messages
+                            self.log_test("Conversation Detail", "PASS", 
+                                        f"Retrieved conversation with {len(messages)} messages")
+                            return True
+                        else:
+                            self.log_test("Conversation Detail", "FAIL", 
+                                        f"Expected at least 2 messages, got {len(messages)}")
+                            return False
+                    else:
+                        missing = [f for f in required_fields if f not in data]
+                        self.log_test("Conversation Detail", "FAIL", f"Missing fields: {missing}")
+                        return False
+                else:
+                    self.log_test("Conversation Detail", "FAIL", f"HTTP {response.status_code}: {response.text}")
+                    return False
+                    
+        except Exception as e:
+            self.log_test("Conversation Detail", "FAIL", f"Exception: {str(e)}")
+            return False
     
     async def run_all_tests(self):
         """Run all backend API tests"""
-        print(f"🚀 Starting Margdarshak Backend API Tests")
+        print("🚀 Starting DharmaGuide Backend API Testing Suite")
         print(f"Backend URL: {BACKEND_URL}")
-        print(f"API Base: {API_BASE}")
-        print(f"{'='*60}")
+        print("=" * 60)
         
-        # Test public endpoints
-        print("📋 Testing public endpoints...")
-        await self.test_daily_tip_endpoint()
+        # Test sequence - order matters for dependencies
+        tests = [
+            ("Daily Tip (Public)", self.test_daily_tip),
+            ("Dev Login", self.test_dev_login),
+            ("Auth Me", self.test_auth_me),
+            ("Ask Question (LLM Integration)", self.test_ask_question),
+            ("Ask Stream", self.test_ask_stream),
+            ("Conversations List", self.test_conversations_list),
+            ("Conversation Detail", self.test_conversation_detail),
+        ]
         
-        # Test authentication
-        print("🔐 Testing authentication...")
-        await self.test_auth_session_invalid_session_id()
-        await self.test_session_token_in_response()
+        passed = 0
+        failed = 0
+        skipped = 0
         
-        # Test protected endpoints without auth
-        print("🛡️ Testing protected endpoints without auth...")
-        await self.test_protected_endpoints_without_auth()
+        for test_name, test_func in tests:
+            print(f"\n🧪 Running: {test_name}")
+            result = await test_func()
+            if result is True:
+                passed += 1
+            elif result is False:
+                failed += 1
+            else:
+                skipped += 1
         
-        # Test mobile compatibility
-        print("📱 Testing mobile Bearer token support...")
-        await self.test_mobile_bearer_token_simulation()
-        await self.test_conversation_endpoints_mobile_auth()
+        print("\n" + "=" * 60)
+        print("📊 TEST SUMMARY")
+        print(f"✅ Passed: {passed}")
+        print(f"❌ Failed: {failed}")
+        print(f"⚠️ Skipped: {skipped}")
+        print(f"📈 Total: {passed + failed + skipped}")
         
-        # Test error handling
-        print("⚠️ Testing error handling...")
-        await self.test_ai_guidance_error_handling()
+        if failed > 0:
+            print("\n❌ FAILED TESTS:")
+            for result in self.test_results:
+                if result["status"] == "FAIL":
+                    print(f"  • {result['test']}: {result['details']}")
         
-        # Print results
-        self.results.print_summary()
-        
-        return self.results
+        return failed == 0
 
 async def main():
     """Main test runner"""
-    tester = MargdarshakAPITester()
-    results = await tester.run_all_tests()
+    tester = DharmaGuideAPITester()
+    success = await tester.run_all_tests()
     
-    # Return exit code based on results
-    if results.failed > 0:
-        print(f"❌ {results.failed} tests failed!")
-        return 1
+    if success:
+        print("\n🎉 All tests passed! Backend is working correctly.")
+        sys.exit(0)
     else:
-        print(f"✅ All {results.passed} tests passed!")
-        return 0
+        print("\n💥 Some tests failed. Check the details above.")
+        sys.exit(1)
 
 if __name__ == "__main__":
-    exit_code = asyncio.run(main())
-    exit(exit_code)
+    asyncio.run(main())
