@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 import sys
 
-# Backend URL - using local backend since external URL is not accessible
+# Backend URL - using local backend as specified in review request
 BACKEND_URL = "http://localhost:8001/api"
 
 class DharmaGuideAPITester:
@@ -41,8 +41,8 @@ class DharmaGuideAPITester:
                 response = await client.post(
                     f"{BACKEND_URL}/auth/dev-login",
                     json={
-                        "name": "Spiritual Seeker",
-                        "email": "seeker@dharma.com"
+                        "name": "Agent Stack AI",
+                        "email": "agentstackaiapp@gmail.com"
                     }
                 )
                 
