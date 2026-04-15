@@ -406,8 +406,6 @@ function parse(content: string): { type: 'text' | 'shloka'; text: string }[] {
    LOGIN SCREEN
 ═══════════════════════════════════════════════ */
 function LoginScreen() {
-  const [name, setName]   = useState('');
-  const [email, setEmail] = useState('');
   const [busy, setBusy]   = useState(false);
   const [err, setErr]     = useState('');
   const fade  = useRef(new Animated.Value(0)).current;
@@ -420,20 +418,24 @@ function LoginScreen() {
     ]).start();
   }, []);
 
-  const submit = async () => {
-    if (!name.trim() || !email.trim()) { setErr('Please enter your name and email.'); return; }
-    setErr(''); setBusy(true);
+  const handleGoogleSignIn = () => {
+    setBusy(true);
+    setErr('');
     try {
-      const r = await fetch(`${API}/api/auth/dev-login`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), email: email.trim() }),
-      });
-      if (!r.ok) throw new Error();
-      const d = await r.json();
-      await AsyncStorage.setItem('session_token', d.session_token);
-      if (typeof window !== 'undefined') window.location.reload();
-    } catch { setErr('Connection failed. Make sure the backend is running.'); }
-    finally { setBusy(false); }
+      // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const redirectUrl = window.location.origin + '/auth-callback';
+        const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+        window.location.href = authUrl;
+      } else {
+        // For mobile, we'll handle OAuth in the future
+        setErr('Google Sign-In is currently available on web only.');
+        setBusy(false);
+      }
+    } catch (error) {
+      setErr('Failed to initiate Google Sign-In.');
+      setBusy(false);
+    }
   };
 
   return (
@@ -462,32 +464,24 @@ function LoginScreen() {
               Ask in Hindi, English, or Hinglish — get wisdom straight from the scriptures.
             </Text>
 
-            <View style={LG.field}>
-              <Text style={LG.label}>NAME</Text>
-              <TextInput
-                style={LG.input} value={name} onChangeText={t => { setName(t); setErr(''); }}
-                placeholder="Your name" placeholderTextColor={T.text3}
-                autoCapitalize="words"
-              />
-            </View>
-            <View style={LG.field}>
-              <Text style={LG.label}>EMAIL</Text>
-              <TextInput
-                style={LG.input} value={email} onChangeText={t => { setEmail(t); setErr(''); }}
-                placeholder="you@example.com" placeholderTextColor={T.text3}
-                autoCapitalize="none" keyboardType="email-address"
-              />
-            </View>
-
             {!!err && <View style={LG.errRow}><Text style={LG.errTxt}>⚠ {err}</Text></View>}
 
-            <TouchableOpacity onPress={submit} disabled={busy} activeOpacity={0.85}>
-              <LinearGradient colors={T.gradAccent} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={[LG.btn, busy && { opacity: 0.6 }]}>
+            <TouchableOpacity onPress={handleGoogleSignIn} disabled={busy} activeOpacity={0.85} style={{ marginTop: 24 }}>
+              <LinearGradient colors={['#4285F4', '#34A853']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={[LG.btn, busy && { opacity: 0.6 }]}>
                 {busy
                   ? <ActivityIndicator color="#fff" size="small" />
-                  : <Text style={LG.btnTxt}>Enter the Ashram  →</Text>}
+                  : (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                      <Text style={{ fontSize: 20 }}>🔐</Text>
+                      <Text style={LG.btnTxt}>Continue with Google</Text>
+                    </View>
+                  )}
               </LinearGradient>
             </TouchableOpacity>
+
+            <Text style={{ fontSize: 11, color: T.text3, textAlign: 'center', marginTop: 16, lineHeight: 16 }}>
+              By continuing, you agree to receive spiritual guidance based on Hindu scriptures.
+            </Text>
           </Animated.View>
 
           {/* Verse */}
